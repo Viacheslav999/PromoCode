@@ -1,0 +1,10 @@
+node_modules
+dist
+coverage
+.turbo
+.env
+.env.local
+.DS_Store
+*.log
+apps/backend/.env
+apps/frontend/.env

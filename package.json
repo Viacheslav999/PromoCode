@@ -1,0 +1,21 @@
+{
+  "name": "promocode-manager",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "lint": "npm run lint --workspaces",
+    "test": "npm run test --workspaces",
+    "format": "npm run format --workspaces",
+    "dev:backend": "npm run start:dev --workspace @promocode-manager/backend",
+    "dev:frontend": "npm run dev --workspace @promocode-manager/frontend"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.31.0",
+    "typescript-eslint": "^8.39.0"
+  }
+}

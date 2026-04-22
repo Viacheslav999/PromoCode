@@ -1,0 +1,130 @@
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: promocode-manager-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-admin}
+      MONGO_INITDB_DATABASE: ${MONGO_DB:-promocode_manager}
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "mongodb://${MONGO_ROOT_USERNAME:-admin}:${MONGO_ROOT_PASSWORD:-admin}@localhost:27017/admin", "--eval", "db.runCommand({ ping: 1 })"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    container_name: promocode-manager-clickhouse
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-promocode_manager}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clickhouse}
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./docker/clickhouse/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--host", "localhost", "--password", "${CLICKHOUSE_PASSWORD:-clickhouse}", "--query", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.2
+    container_name: promocode-manager-redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-redis}"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis}", "PING"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    image: node:20-bookworm
+    container_name: promocode-manager-backend
+    restart: unless-stopped
+    working_dir: /workspace
+    command: sh -c "npm ci && rm -rf /workspace/apps/backend/dist/* && npm run build --workspace @promocode-manager/backend && node /workspace/apps/backend/dist/apps/backend/src/main.js"
+    environment:
+      NODE_ENV: development
+      PORT: ${BACKEND_PORT:-3000}
+      MONGODB_URI: mongodb://${MONGO_ROOT_USERNAME:-admin}:${MONGO_ROOT_PASSWORD:-admin}@mongodb:27017/${MONGO_DB:-promocode_manager}?authSource=admin
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-promocode_manager}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clickhouse}
+      REDIS_URL: redis://default:${REDIS_PASSWORD:-redis}@redis:6379
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-super-secret-access}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-super-secret-refresh}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:${FRONTEND_PORT:-5173}}
+      ANALYTICS_CACHE_TTL_SECONDS: ${ANALYTICS_CACHE_TTL_SECONDS:-60}
+      SYNC_RETRY_ATTEMPTS: ${SYNC_RETRY_ATTEMPTS:-3}
+      SYNC_RETRY_BASE_DELAY_MS: ${SYNC_RETRY_BASE_DELAY_MS:-250}
+      APPLY_PROMOCODE_LOCK_TTL_MS: ${APPLY_PROMOCODE_LOCK_TTL_MS:-5000}
+      LOGIN_RATE_LIMIT_TTL_SECONDS: ${LOGIN_RATE_LIMIT_TTL_SECONDS:-60}
+      LOGIN_RATE_LIMIT_LIMIT: ${LOGIN_RATE_LIMIT_LIMIT:-5}
+      APPLY_PROMOCODE_RATE_LIMIT_TTL_SECONDS: ${APPLY_PROMOCODE_RATE_LIMIT_TTL_SECONDS:-60}
+      APPLY_PROMOCODE_RATE_LIMIT_LIMIT: ${APPLY_PROMOCODE_RATE_LIMIT_LIMIT:-10}
+    ports:
+      - "${BACKEND_PORT:-3000}:3000"
+    volumes:
+      - .:/workspace
+      - backend_node_modules:/workspace/node_modules
+      - backend_dist:/workspace/apps/backend/dist
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health/ready').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+  frontend:
+    image: node:20-bookworm
+    container_name: promocode-manager-frontend
+    restart: unless-stopped
+    working_dir: /workspace
+    command: sh -c "npm ci && npm run dev --workspace @promocode-manager/frontend -- --host 0.0.0.0"
+    environment:
+      VITE_API_URL: http://localhost:${BACKEND_PORT:-3000}
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      - .:/workspace
+      - frontend_node_modules:/workspace/node_modules
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5173').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  mongodb_data:
+  clickhouse_data:
+  redis_data:
+  backend_node_modules:
+  backend_dist:
+  frontend_node_modules:
